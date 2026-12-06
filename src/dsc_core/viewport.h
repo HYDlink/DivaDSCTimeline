@@ -39,8 +39,8 @@ double ChoosePageStart(const Timeline& timeline,double t,double lengthMs,double 
 // 维护当前页；每帧以播放头调用 Update。
 class PageController {
 public:
-    // 参数 timeline/playheadMs/zoom/mode 为时间线、播放头、缩放档位与播放头模式；返回本帧视窗。
-    ViewWindow Update(const Timeline& timeline,double playheadMs,int zoom,PlayheadMode mode);
+    // 参数 timeline/playheadMs/zoom/mode/customLengthMs 为时间线、播放头、缩放档位、播放头模式与可选自定义页宽（>0 时覆盖档位）。
+    ViewWindow Update(const Timeline& timeline,double playheadMs,int zoom,PlayheadMode mode,double customLengthMs=0.0);
     // 下次 Update 重新选页（切歌、跳转、缩放后调用）。
     void Reset() { valid=false; }
     const ViewWindow& Current() const { return current; }
@@ -49,6 +49,7 @@ private:
     ViewWindow current;
     bool valid=false;
     int zoomUsed=-1;
+    double customLengthUsed=0.0;
     PlayheadMode modeUsed=PlayheadMode::Page;
     int flips=0;
 };

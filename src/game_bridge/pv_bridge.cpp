@@ -70,6 +70,47 @@ bool PvBridge::SnapshotDsc(std::vector<int32_t>& out) const {
     return SafeCopy(out.data(),src,out.size()*sizeof(int32_t));
 }
 
+bool PvBridge::ReadLyrics(std::unordered_map<int,std::string>& out) const {
+    out.clear();
+    if(!ready) return false;
+    const auto* g=reinterpret_cast<const uint8_t*>(base+nl::kPvGameInstance);
+    uintptr_t pvPtr=0;
+    if(!SafeCopy(&pvPtr,g+nl::kPvGamePvDbPtr,sizeof(pvPtr)) || pvPtr<0x10000) return false;
+    struct VecRange { uintptr_t begin=0,end=0; } vec{};
+    if(!SafeCopy(&vec,reinterpret_cast<const void*>(pvPtr+nl::kPvDbLyricVector),sizeof(vec))) return false;
+    if(vec.begin<0x10000 || vec.end<vec.begin) return false;
+    const size_t bytes=vec.end-vec.begin;
+    if(bytes%nl::kPvDbLyricEntrySize!=0) return false;
+    const size_t count=bytes/nl::kPvDbLyricEntrySize;
+    if(count==0 || count>4096) return count==0;
+    struct RawEntry {
+        int32_t index;
+        int32_t pad;
+        union { char buf[16]; uintptr_t ptr; } storage;
+        uint64_t size;
+        uint64_t capacity;
+    };
+    static_assert(sizeof(RawEntry)==nl::kPvDbLyricEntrySize);
+    std::vector<RawEntry> entries(count);
+    if(!SafeCopy(entries.data(),reinterpret_cast<const void*>(vec.begin),bytes)) return false;
+    for(const auto& e:entries) {
+        if(e.size==0 || e.size>512 || e.capacity<e.size) continue;
+        std::string text;
+        if(e.capacity<16) {
+            text.assign(e.storage.buf,static_cast<size_t>(e.size));
+        } else {
+            if(e.storage.ptr<0x10000) continue;
+            text.resize(static_cast<size_t>(e.size));
+            if(!SafeCopy(text.data(),reinterpret_cast<const void*>(e.storage.ptr),text.size())) continue;
+        }
+        // 去掉末尾空字符并把换行统一成空格，避免单行轨道上断行错位。
+        while(!text.empty() && text.back()=='\0') text.pop_back();
+        for(char& ch:text) if(ch=='\r' || ch=='\n') ch=' ';
+        if(!text.empty()) out[e.index]=std::move(text);
+    }
+    return true;
+}
+
 std::vector<std::string> PvBridge::CompareOpcodeTable() const {
     std::vector<std::string> diffs;
     if(!ready) {diffs.push_back("宿主未就绪，未核对");return diffs;}

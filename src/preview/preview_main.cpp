@@ -21,6 +21,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND,UINT,WPARAM,LPARAM);
@@ -192,6 +193,29 @@ int FindSelection(const dsct::Timeline& tl,const Options& o) {
 }
 }
 
+// 离线预览辅助：若同资产目录下存在 ../pv_db.txt，按文件名 pv_NNN 提取对应歌词表。
+std::unordered_map<int,std::string> LoadOfflineLyrics(const fs::path& dscPath) {
+    std::unordered_map<int,std::string> out;
+    const std::string stem=Utf8(dscPath.stem().wstring());
+    if(stem.size()<6 || stem.rfind("pv_",0)!=0) return out;
+    const size_t us=stem.find('_',3);
+    const std::string prefix=stem.substr(0,us==std::string::npos?stem.size():us)+".lyric.";
+    const fs::path db=dscPath.parent_path().parent_path()/"pv_db.txt";
+    std::ifstream in(db,std::ios::binary);
+    if(!in) return out;
+    std::string line;
+    while(std::getline(in,line)) {
+        if(!line.empty() && line.back()=='\r') line.pop_back();
+        if(line.rfind(prefix,0)!=0) continue;
+        const size_t eq=line.find('=',prefix.size());
+        if(eq==std::string::npos) continue;
+        const int idx=std::atoi(line.substr(prefix.size(),eq-prefix.size()).c_str());
+        const std::string text=line.substr(eq+1);
+        if(idx>0 && !text.empty()) out[idx]=text;
+    }
+    return out;
+}
+
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     const Options o=ParseArgs();
@@ -241,7 +265,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    const float scale=std::clamp(o.height/1080.0f,0.75f,3.0f);
+    const float scale=dsct::ResolveTimelineUiScale(0.0f,static_cast<float>(o.width),static_cast<float>(o.height));
     diva::SetUiScale(scale);
     diva::ApplyUiTheme(ImGui::GetStyle());
     const auto fonts=dsct::SetupTimelineFonts(scale);
@@ -262,6 +286,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         else if(c.opcode==dsct::op::ChangeField) demoAnchors.push_back({c.startMs,2});
     }
     std::sort(demoAnchors.begin(),demoAnchors.end(),[](const dsct::SeekAnchor& a,const dsct::SeekAnchor& b){return a.timeMs<b.timeMs;});
+    const auto offlineLyrics=LoadOfflineLyrics(o.dsc);
     const std::string fileName=Utf8(o.dsc.filename().wstring());
     double playhead=o.timeMs;
     bool paused=o.paused;
@@ -331,6 +356,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         input.playheadMs=playhead;input.paused=effectivePaused;input.uiScale=scale;input.labelFont=fonts.label;input.title=fileName.c_str();
         input.hotkeys={"H","+","-","T","M","G"};
         input.seek.available=true;input.seek.freeSeek=true;input.seek.anchors=&demoAnchors;
+        input.lyrics=offlineLyrics.empty()?nullptr:&offlineLyrics;
         if(o.smoke) input.seek.selectedMs=std::min(timeline->durationMs,playhead+2000.0);
         input.forcePullTab=o.pullTab;
         input.forceHoverTooltip=o.hoverTooltip;

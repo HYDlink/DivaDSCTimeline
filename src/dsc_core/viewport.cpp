@@ -36,25 +36,25 @@ double ChoosePageStart(const Timeline& timeline,double t,double lengthMs,double 
     return target;
 }
 
-ViewWindow PageController::Update(const Timeline& timeline,double t,int zoom,PlayheadMode mode) {
+ViewWindow PageController::Update(const Timeline& timeline,double t,int zoom,PlayheadMode mode,double customLengthMs) {
+    const double targetLen=customLengthMs>0.0?customLengthMs:PageLengthMs(timeline,t,zoom);
     if(mode==PlayheadMode::Scroll) {
-        current.lengthMs=PageLengthMs(timeline,t,zoom);
+        current.lengthMs=targetLen;
         current.startMs=t-kScrollAnchor*current.lengthMs;
-        valid=false;zoomUsed=zoom;modeUsed=mode;
+        valid=false;zoomUsed=zoom;customLengthUsed=customLengthMs;modeUsed=mode;
         return current;
     }
-    const bool reset=!valid || zoom!=zoomUsed || modeUsed!=mode;
+    const bool reset=!valid || zoom!=zoomUsed || std::fabs(customLengthMs-customLengthUsed)>1.0 || modeUsed!=mode;
     if(reset || t<current.startMs || t>=current.EndMs()) {
         // 首次、缩放或跳转：重新选页，不计为翻页。
-        current.lengthMs=PageLengthMs(timeline,t,zoom);
+        current.lengthMs=targetLen;
         current.startMs=ChoosePageStart(timeline,t,current.lengthMs);
     } else if(t>=current.startMs+kFlipAt*current.lengthMs) {
-        const double length=PageLengthMs(timeline,t,zoom);
-        current.startMs=ChoosePageStart(timeline,t,length,current.startMs);
-        current.lengthMs=length;
+        current.startMs=ChoosePageStart(timeline,t,targetLen,current.startMs);
+        current.lengthMs=targetLen;
         ++flips;
     }
-    valid=true;zoomUsed=zoom;modeUsed=mode;
+    valid=true;zoomUsed=zoom;customLengthUsed=customLengthMs;modeUsed=mode;
     return current;
 }
 

@@ -2,6 +2,7 @@
 // 只读游戏状态：构建身份核对、PV 播放头 / 暂停 / DSC 缓冲快照。全部读取经 SEH 保护，失败返回 false，不写游戏内存。
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dsct {
@@ -25,6 +26,8 @@ public:
     PvState Read() const;
     // 参数 out 为输出缓冲；复制整块 DSC 缓冲（45000 字），返回是否成功。
     bool SnapshotDsc(std::vector<int32_t>& out) const;
+    // 读取当前已加载 PV 的内存歌词表（lyric_index -> UTF-8 文本）；仅换曲时调用一次，全程 SEH 保护。
+    bool ReadLyrics(std::unordered_map<int,std::string>& out) const;
     // 将原生 DSC 定义表与 ReDIVA 生成的 ft_opcodes.inc 逐项对照；返回不一致条目的中文描述（空表示一致）。
     std::vector<std::string> CompareOpcodeTable() const;
 

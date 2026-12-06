@@ -24,6 +24,11 @@ inline constexpr size_t kPvGamePvData=0xC8;             // pv_game_pv_data 内�
 inline constexpr size_t kPvGamePauseRequest=0x2DBE9;    // uint8：原生暂停请求
 inline constexpr size_t kPvGamePaused=0x2DBEA;          // uint8：非 0 时 PV 不推进
 inline constexpr size_t kPvGameCurrentTime=0x2D348;     // int64：本帧 PV 时间（纳秒）
+inline constexpr size_t kPvGamePvDbPtr=0x2D2B8;         // pv_db_pv*（0x244D65 set_lyric 反汇编核对）
+
+// ---- pv_db_pv 歌词容器偏移（0x244D6C / 0x4BBA30 反汇编核对）----
+inline constexpr size_t kPvDbLyricVector=0x70;          // std::vector<LyricEntry>：+0 begin, +8 end
+inline constexpr size_t kPvDbLyricEntrySize=0x28;       // 每项 0x28 字节：+0 int32 index，+8 MSVC std::string（UTF-8）
 
 // ---- pv_game_pv_data 偏移 ----
 inline constexpr size_t kPvDataInitialized=0x0;         // uint8

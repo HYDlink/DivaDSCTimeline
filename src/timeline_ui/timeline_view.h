@@ -4,6 +4,7 @@
 #include <imgui.h>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dsct {
@@ -50,6 +51,7 @@ struct TimelineFrameInput {
     const char* title=nullptr;   // 标题（如 DSC 文件名），可空
     HotkeyLabels hotkeys;        // 当前生效快捷键文本，供界面提示展示
     SeekOverlayInput seek;       // DivaPVSeek 联动状态（未安装时 available=false）
+    const std::unordered_map<int,std::string>* lyrics=nullptr; // 当前 PV 歌词表（lyric_index -> UTF-8 文本），可空
     bool forcePullTab=false;     // 强制展示隐藏态边缘拉出把手（供离线截图验证）
     bool forceHoverTooltip=false;// 强制展示当前选中片段的悬停参数提示（供离线截图验证）
 };
@@ -111,6 +113,7 @@ private:
     bool draggingScroll=false;
     float scrollDragOffsetY=0;
     double dragStartMs=0;
+    double customZoomMs=0;       // 滚轮自由缩放后的持久化页宽（>0 时在恢复播放与跳转后仍保留）
     float laneScroll=0;
     int selected=-1;
 

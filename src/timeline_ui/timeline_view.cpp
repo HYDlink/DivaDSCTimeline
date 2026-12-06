@@ -249,11 +249,20 @@ std::string BranchText(int branch) {
     return branch==1?Tr(Tx::detail_branch_fail):branch==2?Tr(Tx::detail_branch_success):Tr(Tx::detail_branch_global);
 }
 
-// 格式化参数值为可读文本（含 ReDIVA 枚举 / 布尔 / 角色 / 颜色）；语义未确认指令保持原始数值。
-std::string FormatParamValue(int opcode,const ParamInfo* p,int32_t raw) {
+const std::string* FindLyricText(const std::unordered_map<int,std::string>* lyrics,int index) {
+    if(!lyrics || index<=0) return nullptr;
+    const auto it=lyrics->find(index);
+    return it!=lyrics->end() && !it->second.empty()?&it->second:nullptr;
+}
+
+// 格式化参数值为可读文本（含 ReDIVA 枚举 / 布尔 / 角色 / 颜色 / 歌词）；语义未确认指令保持原始数值。
+std::string FormatParamValue(int opcode,const ParamInfo* p,int32_t raw,const std::unordered_map<int,std::string>* lyrics=nullptr) {
     const OpcodeInfo* info=FtOpcode(opcode);
     if(info && info->status==SemanticStatus::Implemented && p) {
         const char* name=p->name;
+        if(std::strcmp(name,"lyric_index")==0) {
+            if(const auto* txt=FindLyricText(lyrics,raw)) return std::to_string(raw)+" · "+*txt;
+        }
         if(std::strcmp(name,"rob_id")==0 && raw>=0 && raw<kMaxCharas)
             return Trf(Tx::lane_chara_index,{{"index",std::to_string(raw+1)}});
         if(std::strcmp(name,"mouth_anim_id")==0) {
@@ -417,8 +426,8 @@ double NearestAnchorMs(const std::vector<SeekAnchor>* anchors,double targetMs) {
     return (targetMs-prev->timeMs)<=(it->timeMs-targetMs)?prev->timeMs:it->timeMs;
 }
 
-// 悬停参数提示卡片：显示可读指令名 + IDE 风格行内参数（参数名: 枚举/值），参数较多时自动换行。
-void ShowClipTooltip(const Timeline& tl,int clipIdx,float scale,bool pinnedPos,ImVec2 pos) {
+// 悬停参数提示卡片：显示可读指令名 + 歌词正文（若为歌词指令）+ IDE 风格行内参数（参数名: 枚举/值），参数较多时自动换行。
+void ShowClipTooltip(const Timeline& tl,int clipIdx,const std::unordered_map<int,std::string>* lyrics,float scale,bool pinnedPos,ImVec2 pos) {
     if(clipIdx<0 || clipIdx>=static_cast<int>(tl.clips.size())) return;
     const Clip& c=tl.clips[clipIdx];
     const DscScript& script=*tl.script;
@@ -442,10 +451,18 @@ void ShowClipTooltip(const Timeline& tl,int clipIdx,float scale,bool pinnedPos,I
     if(pinnedPos) ImGui::SetNextWindowPos(pos,ImGuiCond_Always,{0,1});
     BeginCompactTooltip(scale);
     ImGui::TextUnformatted(header.c_str());
+    const float maxRowW=std::round(460.0f*scale);
+    if((e.opcode==op::Lyric || e.opcode==34)) {
+        if(const auto* txt=FindLyricText(lyrics,script.Param(e,0))) {
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+maxRowW);
+            ImGui::TextUnformatted(txt->c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
     const auto params=script.Params(e);
     if(!params.empty()) {
         ImGui::Separator();
-        const float maxRowW=std::round(460.0f*scale);
         const float itemGap=std::round(12.0f*scale);
         const float kvGap=std::round(3.0f*scale);
         float rowW=0.0f;
@@ -454,7 +471,8 @@ void ShowClipTooltip(const Timeline& tl,int clipIdx,float scale,bool pinnedPos,I
             for(int j=0;j<info->paramCount;++j) if(info->params[j].index==k) p=&info->params[j];
             std::string key=p?std::string(p->name):("p"+std::to_string(k));
             key+=":";
-            const std::string val=FormatParamValue(e.opcode,p,params[k]);
+            // 歌词正文已在上方单独一行高亮显示，下方参数行保持简洁序号即可。
+            const std::string val=FormatParamValue(e.opcode,p,params[k],nullptr);
             const float kw=ImGui::CalcTextSize(key.c_str()).x;
             const float vw=ImGui::CalcTextSize(val.c_str()).x;
             const float tokenW=kw+kvGap+vw;
@@ -489,19 +507,8 @@ void TimelineView::SetTimeline(std::shared_ptr<const Timeline> value) {
 }
 
 void TimelineView::CycleHeight() {
-    if(settings.height==HeightMode::Compact) {
-        settings.height=HeightMode::Expanded;
-        lastVisibleHeight=HeightMode::Expanded;
-        charaExpanded=true;
-        otherExpanded=true;
-    } else if(settings.height==HeightMode::Expanded) {
-        lastVisibleHeight=HeightMode::Expanded;
-        settings.height=HeightMode::Hidden;
-    } else {
-        settings.height=HeightMode::Compact;
-        lastVisibleHeight=HeightMode::Compact;
-    }
-    laneScroll=0;
+    if(settings.height==HeightMode::Hidden) Show();
+    else Hide();
 }
 
 void TimelineView::Hide() {
@@ -513,21 +520,18 @@ void TimelineView::Hide() {
 void TimelineView::Show() {
     settings.height=lastVisibleHeight==HeightMode::Hidden?HeightMode::Compact:lastVisibleHeight;
     pullTabVisible=false;
-    laneScroll=0;
 }
 
 void TimelineView::ToggleCharaExpanded() {
     charaExpanded=!charaExpanded;
-    laneScroll=0;
 }
 
 void TimelineView::ToggleOtherExpanded() {
     otherExpanded=!otherExpanded;
-    laneScroll=0;
 }
 
-void TimelineView::ZoomIn() { settings.zoom=std::max(0,settings.zoom-1); freeView=false; pages.Reset(); }
-void TimelineView::ZoomOut() { settings.zoom=std::min(kZoomLevels-1,settings.zoom+1); freeView=false; pages.Reset(); }
+void TimelineView::ZoomIn() { settings.zoom=std::max(0,settings.zoom-1); customZoomMs=0; freeView=false; pages.Reset(); }
+void TimelineView::ZoomOut() { settings.zoom=std::min(kZoomLevels-1,settings.zoom+1); customZoomMs=0; freeView=false; pages.Reset(); }
 void TimelineView::TogglePlayheadMode() { settings.playhead=settings.playhead==PlayheadMode::Page?PlayheadMode::Scroll:PlayheadMode::Page; freeView=false; pages.Reset(); }
 void TimelineView::ToggleSide() { settings.side=settings.side==DockSide::Bottom?DockSide::Top:DockSide::Bottom; }
 void TimelineView::OnSeek() { freeView=false; pages.Reset(); }
@@ -554,8 +558,8 @@ TimelineFrameOutput TimelineView::DrawPullTab(const TimelineFrameInput& in) {
         : Trf(Tx::action_pull_tab,{{"title",title}});
     const float textW=labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,label.c_str()).x;
     const float cut=std::round(8*s);
-    const float tabW=std::max(std::round(196*s),textW+std::round(44*s)+cut*2);
-    const float tabH=std::round(28*s);
+    const float tabW=std::max(std::round(210*s),textW+std::round(44*s)+cut*2);
+    const float tabH=std::round(32*s);
     const float tabX=std::round(vp->Pos.x+(W-tabW)*0.5f);
     const float tabY=settings.side==DockSide::Bottom?vp->Pos.y+H-tabH:vp->Pos.y;
 
@@ -653,20 +657,20 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
         }
     }
 
-    const float pad=std::round(8*s),headerH=std::round(labelSize+8*s),overviewH=std::round(5*s),rulerH=std::round(labelSize+2*s);
-    const float laneH=std::round((expanded?16.0f:18.0f)*s),laneGap=std::max(1.0f,std::round(1*s));
-    const float arrowIndent=std::round(14*s),subIndent=std::round(16*s);
-    // 轨道名列宽按最长译名自适应，限制在 96~196 像素（1080p 基准）。
-    float labelW=std::round(96*s);
+    const float pad=std::round(8*s),headerH=std::round(labelSize+10*s),overviewH=std::round(6*s),rulerH=std::round(labelSize+4*s);
+    const float laneH=std::round((expanded?22.0f:24.0f)*s),laneGap=std::max(1.0f,std::round(1*s));
+    const float arrowIndent=std::round(15*s),subIndent=std::round(18*s);
+    // 轨道名列宽按最长译名自适应，限制在 110~220 像素（1080p 基准）。
+    float labelW=std::round(110*s);
     for(const auto& dlane:lanes) {
         const float extra=dlane.isSubLane?subIndent:(dlane.groupKind!=0?arrowIndent:0.0f);
-        labelW=std::max(labelW,extra+labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,LaneName(*dlane.lane).c_str()).x+std::round(14*s));
+        labelW=std::max(labelW,extra+labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,LaneName(*dlane.lane).c_str()).x+std::round(16*s));
     }
-    labelW=std::min(labelW,std::round(196*s));
+    labelW=std::min(labelW,std::round(220*s));
 
     const float lanesFull=static_cast<float>(lanes.size())*(laneH+laneGap);
     const bool anyGroupOpen=charaExpanded || otherExpanded;
-    const float lanesMax=expanded?std::round(H*0.42f):(anyGroupOpen?std::round(H*0.32f):lanesFull);
+    const float lanesMax=anyGroupOpen?std::round(H*0.38f):lanesFull;
     const float lanesH=std::min(lanesFull,lanesMax);
     const bool needScroll=lanesFull>lanesH+1.0f;
     const float scrollBarW=needScroll?std::round(10*s):0.0f;
@@ -674,8 +678,8 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
     const float totalH=pad+headerH+overviewH+std::round(4*s)+rulerH+lanesH+pad;
     const float top=settings.side==DockSide::Bottom?vp->Pos.y+H-totalH:vp->Pos.y;
 
-    // 视窗：自由浏览时由用户控制，否则按播放头模式。
-    if(!freeView) view=pages.Update(tl,in.playheadMs,settings.zoom,settings.playhead);
+    // 视窗：自由浏览时由用户控制，否则按播放头模式（保留滚轮缩放后的 customZoomMs）。
+    if(!freeView) view=pages.Update(tl,in.playheadMs,settings.zoom,settings.playhead,customZoomMs);
     else view=freeWindow;
 
     ImGui::SetNextWindowPos({vp->Pos.x,top});
@@ -707,9 +711,8 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
 
     bool interactiveHovered=false;
     bool pendingHide=false;
-    bool pendingToggleHeight=false;
 
-    // 标题行 + 右侧斜切按钮（对齐 Pearl ThemedTabButton 风格：18° 平行四边形、0 圆角）。
+    // 标题行 + 右侧斜切按钮（对齐 Pearl ThemedTabButton 风格：18° 平行四边形、0 圆角；仅留快捷键与隐藏两项）。
     float y=origin.y+pad;
     {
         const float btnH=std::round(headerH-2*s);
@@ -734,22 +737,7 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
         if(hideBtn.clicked) pendingHide=true;
         btnRight-=hideW-skewExtra*0.65f+btnGap;
 
-        // 2. 展开 / 紧凑切换按钮
-        const char* heightLabel=expanded?Tr(Tx::action_compact):Tr(Tx::action_expand);
-        const float heightW=labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,heightLabel).x+btnPadX*2+skewExtra;
-        const ButtonState heightBtn=DrawHeaderButton(dl,labelFont,labelSize,{btnRight-heightW,btnY0},{btnRight,btnY1},
-            heightLabel,-1,false,s,col,io.MousePos);
-        if(heightBtn.hovered) {
-            interactiveHovered=true;
-            const std::string tip=HotkeyValid(in.hotkeys.cycleHeight)
-                ? Trf(Tx::action_height_tip_key,{{"key",in.hotkeys.cycleHeight}})
-                : std::string(Tr(Tx::action_height_tip));
-            ShowCompactTextTooltip(s,tip.c_str());
-        }
-        if(heightBtn.clicked) pendingToggleHeight=true;
-        btnRight-=heightW-skewExtra*0.65f+btnGap;
-
-        // 3. 快捷键提示标签
+        // 2. 快捷键提示标签
         const char* keysLabel=Tr(Tx::action_hotkeys);
         const float keysW=labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,keysLabel).x+btnPadX*2+skewExtra;
         const ButtonState keysBtn=DrawHeaderButton(dl,labelFont,labelSize,{btnRight-keysW,btnY0},{btnRight,btnY1},
@@ -763,7 +751,10 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
         std::string left=in.title?std::string(in.title)+"   ":std::string();
         left+=FormatTime(in.playheadMs)+" / "+FormatTime(tl.durationMs);
         const char* modeName=freeView?Tr(Tx::mode_free):settings.playhead==PlayheadMode::Page?Tr(Tx::mode_page):Tr(Tx::mode_scroll);
-        std::string mid=Trf(Tx::mode_status_line,{{"mode",modeName},{"zoom",ZoomText(tl,settings.zoom)}})
+        const std::string zoomLabel=customZoomMs>0.0
+            ? Trf(Tx::mode_zoom_seconds,{{"count",std::to_string(std::max(1,static_cast<int>(std::round(customZoomMs/1000.0))))}})
+            : ZoomText(tl,settings.zoom);
+        std::string mid=Trf(Tx::mode_status_line,{{"mode",modeName},{"zoom",zoomLabel}})
             +"  ·  "+(in.paused?Tr(Tx::mode_paused):Tr(Tx::mode_playing));
         if(in.seek.available) {
             if(in.seek.busy) mid+=std::string("  ·  ")+Tr(Tx::seek_busy);
@@ -854,14 +845,23 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
     }
     dl->PushClipRect({x0,rulerTop},{x1,lanesBottom},true);
     {
-        double lastLabelX=-1e9;
+        double lastLabelX=-1e9,lastGridX=-1e9,lastBarX=-1e9;
+        const float minBeatPx=std::round(8*s);
         ForEachGridLine(tl,view,[&](double t,bool isBar,int bar) {
             const float x=std::round(X(t));
-            dl->AddLine({x,isBar?rulerTop+rulerH*0.35f:rulerTop+rulerH*0.7f},{x,lanesBottom},isBar?col.gridBar:col.gridBeat,1.0f);
-            if(isBar && x-lastLabelX>=36*s) {
-                const std::string label=std::to_string(bar);
-                dl->AddText(labelFont,labelSize*0.85f,{x+std::round(3*s),rulerTop-std::round(1*s)},col.textDim,label.c_str());
-                lastLabelX=x;
+            if(isBar) {
+                if(x-lastBarX<minBeatPx) return;
+                lastBarX=x;lastGridX=x;
+                dl->AddLine({x,rulerTop+rulerH*0.35f},{x,lanesBottom},col.gridBar,1.0f);
+                if(x-lastLabelX>=36*s) {
+                    const std::string label=std::to_string(bar);
+                    dl->AddText(labelFont,labelSize*0.90f,{x+std::round(3*s),rulerTop},col.textDim,label.c_str());
+                    lastLabelX=x;
+                }
+            } else {
+                if(x-lastGridX<minBeatPx) return;
+                lastGridX=x;
+                dl->AddLine({x,rulerTop+rulerH*0.7f},{x,lanesBottom},col.gridBeat,1.0f);
             }
         });
         if(in.seek.available && in.seek.anchors) {
@@ -977,16 +977,28 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
             const float rightX=std::max(bx-1,ax+1);
             dl->AddRectFilled({ax,cy0},{rightX,cy1},WithAlpha(base,active?0.88f:0.52f));
             if(active || isSel) dl->AddRect({ax,cy0},{rightX,cy1},isSel?col.selected:col.activeBorder,0,0,std::round(isSel?2*s:1.5f*s));
-            const std::string label=ClipLabel(c);
-            const float tw=labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,label.c_str()).x;
-            if(bx-ax>tw+6*s && cy1-cy0>=labelSize*0.8f) {
-                const float lx=std::max(ax,x0)+std::round(3*s);
-                dl->AddText(labelFont,labelSize,{lx,cy0+(cy1-cy0-labelSize)*0.5f},active?IM_COL32(255,255,255,255):col.text,label.c_str());
+            const float lx=std::max(ax,x0)+std::round(3*s);
+            const float clipTextRight=rightX-std::round(3*s);
+            if(clipTextRight-lx>std::round(14*s) && cy1-cy0>=labelSize*0.8f) {
+                const std::string* lyricText=c.opcode==op::Lyric?FindLyricText(in.lyrics,c.value):nullptr;
+                std::string label=ClipLabel(c);
+                if(lyricText) {
+                    label+=" ";
+                    label+=*lyricText;
+                    dl->PushClipRect({lx,cy0},{clipTextRight,cy1},true);
+                    dl->AddText(labelFont,labelSize,{lx,cy0+(cy1-cy0-labelSize)*0.5f},active?IM_COL32(255,255,255,255):col.text,label.c_str());
+                    dl->PopClipRect();
+                } else {
+                    const float tw=labelFont->CalcTextSizeA(labelSize,FLT_MAX,0,label.c_str()).x;
+                    if(bx-ax>tw+6*s) {
+                        dl->AddText(labelFont,labelSize,{lx,cy0+(cy1-cy0-labelSize)*0.5f},active?IM_COL32(255,255,255,255):col.text,label.c_str());
+                    }
+                }
             }
             if(laneHover && io.MousePos.x>=ax && io.MousePos.x<bx && hoveredDist>2.0f) {hovered=idx;hoveredDist=2.0f;}
         }
-        // 第 2 遍：关键帧菱形（画在区间之上，并按事件自身类别着色以保持清晰可辨）。
-        float lastDiamondX=-1e9f;
+        // 第 2 遍：关键帧菱形（画在区间之上，并按事件自身类别着色；同像素堆叠时自动剔除多余顶点数以保证缩放流畅）。
+        float lastDiamondX=-1e9f,lastMarkX=-1e9f;
         for(size_t k=firstVis;k<lane.clips.size();++k) {
             const int idx=lane.clips[k];
             const Clip& c=tl.clips[idx];
@@ -998,20 +1010,25 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
             if(c.branch==1) cy1=ly+laneH*0.5f;
             if(c.branch==2) cy0=ly+laneH*0.5f;
             const bool isSel=idx==selected;
-            const ImVec4 kc=EventColor(c.opcode,lane.kind);
-            // 时长型关键帧（如 SCENE_FADE）在下方画一条细线表示持续时间。
-            if(c.endMs>c.startMs) dl->AddRectFilled({x,cy1-std::round(3*s)},{X(c.endMs),cy1-1},Shade(kc,0.9f,0.65f));
             const bool flash=in.playheadMs>=c.startMs && in.playheadMs<c.startMs+kFlashMs;
             const float r=std::round((cy1-cy0)*(flash?0.48f:0.34f));
-            const float cy=(cy0+cy1)*0.5f;
-            if(x-lastDiamondX>=std::max(3.0f,r*0.9f) || flash || isSel) {
-                dl->AddQuadFilled({x,cy-r},{x+r,cy},{x,cy+r},{x-r,cy},flash?col.playhead:Shade(kc,0.85f,0.95f));
-                if(isSel) dl->AddQuad({x,cy-r-2},{x+r+2,cy},{x,cy+r+2},{x-r-2,cy},col.selected,std::round(2*s));
-                lastDiamondX=x;
-            } else dl->AddLine({x,cy-r*0.6f},{x,cy+r*0.6f},Shade(kc,0.85f,0.8f),1.0f);
             if(laneHover) {
                 const float d=std::fabs(io.MousePos.x-x);
                 if(d<=std::max(4.0f,r) && d<hoveredDist) {hovered=idx;hoveredDist=d;}
+            }
+            const bool drawDiamond=x-lastDiamondX>=std::max(3.0f,r*0.9f) || flash || isSel;
+            if(!drawDiamond && x-lastMarkX<1.5f && c.endMs<=c.startMs) continue;
+            const ImVec4 kc=EventColor(c.opcode,lane.kind);
+            // 时长型关键帧（如 SCENE_FADE）在下方画一条细线表示持续时间。
+            if(c.endMs>c.startMs) dl->AddRectFilled({x,cy1-std::round(3*s)},{X(c.endMs),cy1-1},Shade(kc,0.9f,0.65f));
+            const float cy=(cy0+cy1)*0.5f;
+            if(drawDiamond) {
+                dl->AddQuadFilled({x,cy-r},{x+r,cy},{x,cy+r},{x-r,cy},flash?col.playhead:Shade(kc,0.85f,0.95f));
+                if(isSel) dl->AddQuad({x,cy-r-2},{x+r+2,cy},{x,cy+r+2},{x-r-2,cy},col.selected,std::round(2*s));
+                lastDiamondX=x;lastMarkX=x;
+            } else {
+                dl->AddLine({x,cy-r*0.6f},{x,cy+r*0.6f},Shade(kc,0.85f,0.8f),1.0f);
+                lastMarkX=x;
             }
         }
         dl->PopClipRect();
@@ -1069,6 +1086,7 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
                 const double len=std::clamp(view.lengthMs*factor,250.0,tl.durationMs*1.2+1000.0);
                 freeWindow.startMs=anchor-(anchor-view.startMs)*(len/view.lengthMs);
                 freeWindow.lengthMs=len;
+                customZoomMs=len;
                 freeView=true;view=freeWindow;
             }
             if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {dragging=true;dragStartMs=view.startMs;}
@@ -1090,9 +1108,9 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
             out.seekExact=in.seek.freeSeek && io.KeyShift;
         }
         if(hovered>=0 && !dragging) {
-            ShowClipTooltip(tl,hovered,s,false,{0,0});
+            ShowClipTooltip(tl,hovered,in.lyrics,s,false,{0,0});
         } else if(in.forceHoverTooltip && selected>=0) {
-            ShowClipTooltip(tl,selected,s,true,{origin.x+pad+labelW+std::round(40*s),origin.y-std::round(10*s)});
+            ShowClipTooltip(tl,selected,in.lyrics,s,true,{origin.x+pad+labelW+std::round(40*s),origin.y-std::round(10*s)});
         }
     }
 
@@ -1102,20 +1120,6 @@ TimelineFrameOutput TimelineView::Draw(const TimelineFrameInput& in) {
     // 延后到 End() 之后应用状态切换，避免同帧布局突变。
     if(pendingToggleChara) ToggleCharaExpanded();
     if(pendingToggleOther) ToggleOtherExpanded();
-    if(pendingToggleHeight) {
-        if(settings.height==HeightMode::Compact) {
-            settings.height=HeightMode::Expanded;
-            lastVisibleHeight=HeightMode::Expanded;
-            charaExpanded=true;
-            otherExpanded=true;
-        } else {
-            settings.height=HeightMode::Compact;
-            lastVisibleHeight=HeightMode::Compact;
-            charaExpanded=false;
-            otherExpanded=false;
-        }
-        laneScroll=0;
-    }
     if(pendingHide) Hide();
 
     if(in.paused && selected>=0 && settings.height!=HeightMode::Hidden) DrawDetails(in,top,top+totalH);
@@ -1177,8 +1181,8 @@ void TimelineView::DrawDetails(const TimelineFrameInput& in,float timelineTop,fl
             ImGui::TableNextRow();ImGui::TableNextColumn();
             if(p) ImGui::TextUnformatted(p->name); else ImGui::TextDisabled("p%d",k);
             ImGui::TableNextColumn();
-            const std::string formatted=FormatParamValue(e.opcode,p,params[k]);
-            ImGui::TextUnformatted(formatted.c_str());
+            const std::string formatted=FormatParamValue(e.opcode,p,params[k],in.lyrics);
+            ImGui::TextWrapped("%s",formatted.c_str());
             ImGui::TableNextColumn();ImGui::TextDisabled("%d",params[k]);
         }
         ImGui::EndTable();

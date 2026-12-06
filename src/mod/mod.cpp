@@ -114,6 +114,9 @@ struct Overlay {
     TimelineView view;
     // DSC 跟踪
     std::vector<int32_t> snapshot;
+    std::unordered_map<int,std::string> lyrics;
+    bool lyricsLoaded=false;
+    uint64_t nextLyricFrame=0;
     uint64_t shownHash=0,candidateHash=0,failedHash=0;
     int candidateStable=0;
     uint64_t frame=0,nextSnapshotFrame=0;
@@ -169,11 +172,14 @@ void TrackDsc(Overlay& o,const PvState& s) {
         if(r.timeline) {
             o.view.SetTimeline(r.timeline);
             o.shownHash=r.hash;
+            const bool lyricsOk=o.bridge.ReadLyrics(o.lyrics);
+            o.lyricsLoaded=lyricsOk;
             const auto& sc=*r.timeline->script;
             o.log.Write("DSC 已载入：哈希 "+std::to_string(r.hash)+"，签名 0x"+[&]{char b[16];std::snprintf(b,sizeof(b),"%08X",sc.signature);return std::string(b);}()
                 +"（"+(sc.hasSignature?"有":"无")+"），"+(sc.newLayout?"FT":"旧")+"参数布局，"+std::to_string(sc.events.size())+" 条指令，"
                 +std::to_string(sc.consumedBytes)+" 字节，片段 "+std::to_string(r.timeline->clips.size())+"，切场 "+std::to_string(r.timeline->fieldChanges)
-                +"，节拍分段 "+std::to_string(r.timeline->beats.size())+"，时长 "+Fixed(r.timeline->durationMs/1000.0,2)+" 秒，后台解析 "+Fixed(r.cpuMs,2)+" 毫秒");
+                +"，节拍分段 "+std::to_string(r.timeline->beats.size())+"，歌词 "+(lyricsOk?std::to_string(o.lyrics.size())+" 条":"读取失败")
+                +"，时长 "+Fixed(r.timeline->durationMs/1000.0,2)+" 秒，后台解析 "+Fixed(r.cpuMs,2)+" 毫秒");
         } else {
             o.failedHash=r.hash;
             o.log.Write("DSC 解析失败（哈希 "+std::to_string(r.hash)+"）："+r.error+"；该份缓冲不再重试");
@@ -262,7 +268,14 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     const PvState s=o.bridge.Read();
     LogState(o,s);
     TrackDsc(o,s);
-    if(!s.loaded) {o.seek.SetOverlaySuppressed(false);o.lastPlayheadMs=-1.0;o.captureMouse=false;return;}
+    if(!s.loaded) {o.seek.SetOverlaySuppressed(false);o.lyrics.clear();o.lyricsLoaded=false;o.nextLyricFrame=0;o.lastPlayheadMs=-1.0;o.captureMouse=false;return;}
+    if(!o.lyricsLoaded && o.frame>=o.nextLyricFrame) {
+        o.nextLyricFrame=o.frame+30;
+        if(o.bridge.ReadLyrics(o.lyrics)) {
+            o.lyricsLoaded=true;
+            o.log.Write("歌词已重新载入："+std::to_string(o.lyrics.size())+" 条");
+        }
+    }
     const double curMs=static_cast<double>(s.dataTimeNs)/1e6;
     if(o.lastPlayheadMs>=0.0 && std::fabs(curMs-o.lastPlayheadMs)>600.0) o.view.OnSeek();
     o.lastPlayheadMs=curMs;
@@ -278,8 +291,8 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
         if(o.window && GameIsForeground()) {
             RECT rc{};POINT pt{};
             if(GetClientRect(o.window,&rc) && rc.bottom>rc.top && rc.right>rc.left && GetCursorPos(&pt) && ScreenToClient(o.window,&pt)) {
-                const float chh=static_cast<float>(rc.bottom-rc.top);
-                const float sc=o.settings.uiScale>0?o.settings.uiScale:std::clamp(chh/1080.0f,0.75f,3.0f);
+                const float cw0=static_cast<float>(rc.right-rc.left),chh=static_cast<float>(rc.bottom-rc.top);
+                const float sc=ResolveTimelineUiScale(o.settings.uiScale,cw0,chh);
                 const LONG band=static_cast<LONG>(std::round(60.0f*sc));
                 const bool inX=pt.x>=0 && pt.x<=(rc.right-rc.left);
                 nearEdge=inX && (o.view.settings.side==DockSide::Bottom
@@ -303,7 +316,7 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     RECT rc{};
     if(!GetClientRect(o.window,&rc) || rc.right<=rc.left || rc.bottom<=rc.top || !desc.Width || !desc.Height) {buffer->Release();return;}
     const float cw=static_cast<float>(rc.right-rc.left),chh=static_cast<float>(rc.bottom-rc.top);
-    const float scale=o.settings.uiScale>0?o.settings.uiScale:std::clamp(chh/1080.0f,0.75f,3.0f);
+    const float scale=ResolveTimelineUiScale(o.settings.uiScale,cw,chh);
     if(std::abs(scale-o.appliedScale)>=0.005f) RebuildFonts(o,scale);
     if(static_cast<int>(desc.Width)!=o.lastBufferWidth || static_cast<int>(desc.Height)!=o.lastBufferHeight) {
         o.lastBufferWidth=desc.Width;o.lastBufferHeight=desc.Height;
@@ -325,6 +338,7 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     input.hotkeys.togglePlayhead=HotkeyText(o.settings.togglePlayhead);
     input.hotkeys.toggleGameplay=HotkeyText(o.settings.toggleGameplay);
     input.seek=seekInfo;
+    input.lyrics=o.lyrics.empty()?nullptr:&o.lyrics;
     const auto result=o.view.Draw(input);
     if(result.hasSeekRequest && o.seek.Attached()) {
         const int32_t seekRc=o.seek.RequestSeek(result.seekTargetMs,result.seekExact);
@@ -467,8 +481,10 @@ __declspec(dllexport) void D3DInit(IDXGISwapChain* chain,ID3D11Device* device,ID
     o.initialized=true;
     // 字体在游戏启动时建好（读 %WINDIR%\Fonts），避免进入 PV 时首帧卡顿；之后仅在分辨率改变缩放时重建。
     RECT rc{};
-    const float clientH=GetClientRect(o.window,&rc) && rc.bottom>rc.top?static_cast<float>(rc.bottom-rc.top):static_cast<float>(desc.BufferDesc.Height);
-    RebuildFonts(o,o.settings.uiScale>0?o.settings.uiScale:std::clamp(clientH/1080.0f,0.75f,3.0f));
+    const bool hasRect=GetClientRect(o.window,&rc) && rc.right>rc.left && rc.bottom>rc.top;
+    const float clientW=hasRect?static_cast<float>(rc.right-rc.left):static_cast<float>(desc.BufferDesc.Width);
+    const float clientH=hasRect?static_cast<float>(rc.bottom-rc.top):static_cast<float>(desc.BufferDesc.Height);
+    RebuildFonts(o,ResolveTimelineUiScale(o.settings.uiScale,clientW,clientH));
     o.log.Write("图形初始化完成：后缓冲 "+std::to_string(desc.BufferDesc.Width)+"x"+std::to_string(desc.BufferDesc.Height)+"，格式 "+std::to_string(desc.BufferDesc.Format));
 }
 // DML 每帧回调：只读少量游戏内存并绘制；不阻塞、不读写文件。
