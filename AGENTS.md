@@ -28,7 +28,7 @@
 - **不妨碍游戏**：默认紧凑高度、可一键隐藏；播放中不拦截键盘 / 手柄，鼠标点击穿透；暂停后才接管鼠标。
 - **帧回调零 I/O**：DSC 解析与归约只在歌曲加载时做一次；优先读取游戏内存中已加载的 DSC 缓冲区，必须读文件时放后台线程。
 
-- **构建与自测**：`pwsh -NoProfile -File scripts/build.ps1`（构建 + CTest，含全量 `.dsc` 解析）；离线截图用 `DivaDSCTimelinePreview.exe --smoke`，用法见 [README.md](README.md)。
+- **构建与自测**：`pwsh -NoProfile -File scripts/build.ps1`（构建 + CTest，含全量 `.dsc` 解析）；离线截图用 `DivaDSCTimelinePreview.exe --smoke`，用法见 [README.md](README.md)。部署遵循父目录 [../AGENTS.md](../AGENTS.md)：构建并通过单测后**实时复检** `DivaMegaMix.exe`，未运行则直接执行部署脚本，运行中跳过且不强杀。
 - **opcode 表只能重新生成**：`src/dsc_core/ft_opcodes.inc` 由 `python tools/gen_opcode_table.py ../shared/thirdparty/ReDIVA src/dsc_core/ft_opcodes.inc` 生成，不手改。
 
 ## 3. 通用红线

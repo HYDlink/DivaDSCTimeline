@@ -32,6 +32,32 @@ int main(int argc,char** argv) {
         Check(!ss.str().empty() && w.empty(),"release settings.ini parses without warnings");
         Check(ss.str().find("\nlanguage=auto")!=std::string::npos,"language line has no spaces (i18n reader)");
         Check(r.timeline.height==HeightMode::Compact && r.timeline.zoom==kDefaultZoom,"release defaults match code defaults");
+        TimelineSettings changed=r.timeline;
+        changed.height=HeightMode::Hidden;
+        changed.side=DockSide::Top;
+        changed.playhead=PlayheadMode::Scroll;
+        changed.zoom=4;
+        changed.showGameplay=true;
+        const std::string updated=UpdateTimelineSettingsIni(ss.str(),changed);
+        w.clear();
+        const auto r2=ParseModSettings(updated,w);
+        Check(w.empty(),"updated release settings.ini parses without warnings");
+        Check(r2.timeline.height==HeightMode::Hidden && r2.timeline.side==DockSide::Top
+            && r2.timeline.playhead==PlayheadMode::Scroll && r2.timeline.zoom==4 && r2.timeline.showGameplay,"updated timeline settings round-trip");
+        Check(r2.theme==r.theme && r2.enabled==r.enabled && HotkeyText(r2.cycleHeight)==HotkeyText(r.cycleHeight),"unrelated settings preserved");
+        Check(updated.find("; 初始高度：")!=std::string::npos && updated.find("\nlanguage=auto")!=std::string::npos,"comments and language line preserved");
+    }
+    {
+        const std::string bomCrlf="\xEF\xBB\xBF[general]\r\nheight = compact ; inline comment\r\ntheme = classic\r\n[keys]\r\ncycle_height = F8\r\n";
+        TimelineSettings t;t.height=HeightMode::Hidden;t.side=DockSide::Top;t.playhead=PlayheadMode::Scroll;t.zoom=1;t.showGameplay=true;
+        const std::string out=UpdateTimelineSettingsIni(bomCrlf,t);
+        Check(out.rfind("\xEF\xBB\xBF",0)==0,"BOM preserved");
+        Check(out.find("height = hidden ; inline comment\r\n")!=std::string::npos,"inline comment and CRLF preserved");
+        w.clear();
+        const auto p=ParseModSettings(out,w);
+        Check(w.empty() && p.timeline.height==HeightMode::Hidden && p.timeline.side==DockSide::Top
+            && p.timeline.playhead==PlayheadMode::Scroll && p.timeline.zoom==1 && p.timeline.showGameplay
+            && p.theme=="classic" && HotkeyText(p.cycleHeight)=="F8","missing keys inserted and round-tripped");
     }
     std::printf("%s (%d failures)\n",failures?"FAILED":"OK",failures);
     return failures?1:0;

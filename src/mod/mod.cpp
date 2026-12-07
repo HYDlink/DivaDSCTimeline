@@ -73,6 +73,56 @@ private:
     std::deque<std::string> queue;
 };
 
+// ---------------- 设置持久化：帧回调只入队，后台线程原子写回 settings.ini ----------------
+class SettingsSaver {
+public:
+    void Start(const fs::path& iniPath,Logger* logger) {
+        std::lock_guard lock(mutex);
+        path=iniPath;logger_=logger;
+        if(!started) {started=true;std::thread([this]{Run();}).detach();}
+    }
+    void Save(const TimelineSettings& s) {
+        {std::lock_guard lock(mutex);if(path.empty()) return;latest=s;pending=true;}
+        cv.notify_one();
+    }
+private:
+    void Run() {
+        for(;;) {
+            TimelineSettings snap{};fs::path p;Logger* loggerPtr=nullptr;
+            {
+                std::unique_lock lock(mutex);
+                cv.wait(lock,[this]{return pending;});
+                snap=latest;p=path;loggerPtr=logger_;pending=false;
+            }
+            std::string current;
+            {
+                std::ifstream in(p,std::ios::binary);
+                if(in) {std::stringstream ss;ss<<in.rdbuf();current=ss.str();}
+            }
+            const std::string updated=UpdateTimelineSettingsIni(current,snap);
+            if(updated==current) continue;
+            fs::path tmp=p;tmp+=L".tmp";
+            bool ok=false;
+            {
+                std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
+                if(out) {out.write(updated.data(),static_cast<std::streamsize>(updated.size()));out.flush();ok=static_cast<bool>(out);}
+            }
+            if(ok) ok=MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+            if(!ok) {
+                std::error_code ec;fs::remove(tmp,ec);
+                if(loggerPtr) {auto& log=*loggerPtr;log.Write("保存 settings.ini 失败（错误 "+std::to_string(GetLastError())+"）");}
+            }
+        }
+    }
+    std::mutex mutex;
+    std::condition_variable cv;
+    fs::path path;
+    Logger* logger_=nullptr;
+    TimelineSettings latest;
+    bool pending=false;
+    bool started=false;
+};
+
 struct ContextScope {
     ImGuiContext* previous;
     explicit ContextScope(ImGuiContext* context):previous(ImGui::GetCurrentContext()) {ImGui::SetCurrentContext(context);}
@@ -112,6 +162,8 @@ struct Overlay {
     float appliedScale=0;
     TimelineFonts fonts;
     TimelineView view;
+    TimelineSettings savedTimeline;
+    SettingsSaver settingsSaver;
     // DSC 跟踪
     std::vector<int32_t> snapshot;
     std::unordered_map<int,std::string> lyrics;
@@ -281,6 +333,13 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     o.lastPlayheadMs=curMs;
     const SeekOverlayInput seekInfo=o.seek.Poll();
     PollHotkeys(o);
+    auto maybeSave=[&] {
+        const auto& a=o.view.settings;const auto& b=o.savedTimeline;
+        if(a.height==b.height && a.side==b.side && a.playhead==b.playhead && a.zoom==b.zoom && a.showGameplay==b.showGameplay) return;
+        o.savedTimeline=a;
+        o.settingsSaver.Save(a);
+    };
+    maybeSave();
     const bool allowShow=o.view.GetTimeline() && (!o.settings.hideWhenNotPaused || s.paused);
     const bool showingTimeline=allowShow && o.view.settings.height!=HeightMode::Hidden;
     o.seek.SetOverlaySuppressed(o.settings.suppressPvSeekOverlay && showingTimeline);
@@ -340,6 +399,7 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     input.seek=seekInfo;
     input.lyrics=o.lyrics.empty()?nullptr:&o.lyrics;
     const auto result=o.view.Draw(input);
+    maybeSave();
     if(result.hasSeekRequest && o.seek.Attached()) {
         const int32_t seekRc=o.seek.RequestSeek(result.seekTargetMs,result.seekExact);
         o.log.Write("请求 PVSeek 跳转：目标 "+Fixed(result.seekTargetMs,1)+" 毫秒，精确="+std::to_string(result.seekExact)+"，结果="+std::to_string(seekRc));
@@ -439,6 +499,8 @@ __declspec(dllexport) void Init() {
     for(const auto& w:warnings) o.log.Write("设置："+w);
     if(const auto theme=diva::ParseUiTheme(o.settings.theme)) diva::SetUiTheme(*theme);
     o.view.settings=o.settings.timeline;
+    o.savedTimeline=o.view.settings;
+    o.settingsSaver.Start(o.home/"settings.ini",&o.log);
     if(o.settings.timeline.height==HeightMode::Expanded) {o.view.SetCharaExpanded(true);o.view.SetOtherExpanded(true);}
     auto* old=ImGui::GetCurrentContext();
     o.context=ImGui::CreateContext();

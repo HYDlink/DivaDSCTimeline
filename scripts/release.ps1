@@ -1,6 +1,6 @@
 ﻿# 打包 DivaDSCTimeline 本地 Release ZIP，默认输出到上级工作区的 releases/ 目录。
 param(
-  [string]$Version = '0.1.0',
+  [string]$Version = '0.1.1',
   [string]$OutDir = ''
 )
 $ErrorActionPreference = 'Stop'

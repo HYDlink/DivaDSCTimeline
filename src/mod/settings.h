@@ -32,5 +32,7 @@ bool ParseHotkey(const std::string& text,Hotkey& out);
 std::string HotkeyText(const Hotkey& key);
 // 参数 iniText 为 settings.ini 内容；未知键与非法值写入 warnings（中文），保留默认值。
 ModSettings ParseModSettings(const std::string& iniText,std::vector<std::string>& warnings);
+// 将运行期可调的 TimelineSettings（height/side/playhead/zoom/gameplay_lane）写回 settings.ini 文本，保留注释与其余配置。
+std::string UpdateTimelineSettingsIni(const std::string& iniText,const TimelineSettings& timeline);
 
 }

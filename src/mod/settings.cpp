@@ -136,4 +136,114 @@ ModSettings ParseModSettings(const std::string& iniText,std::vector<std::string>
     return s;
 }
 
+namespace {
+const char* HeightText(HeightMode h) {
+    switch(h) {
+    case HeightMode::Hidden: return "hidden";
+    case HeightMode::Expanded: return "expanded";
+    default: return "compact";
+    }
+}
+const char* SideText(DockSide side) {
+    return side==DockSide::Top?"top":"bottom";
+}
+const char* PlayheadText(PlayheadMode p) {
+    return p==PlayheadMode::Scroll?"scroll":"page";
+}
+}
+
+std::string UpdateTimelineSettingsIni(const std::string& iniText,const TimelineSettings& timeline) {
+    const std::string nl=iniText.find("\r\n")!=std::string::npos?"\r\n":"\n";
+    bool hasBom=iniText.size()>=3
+        && static_cast<unsigned char>(iniText[0])==0xEF
+        && static_cast<unsigned char>(iniText[1])==0xBB
+        && static_cast<unsigned char>(iniText[2])==0xBF;
+    const std::string body=hasBom?iniText.substr(3):iniText;
+
+    struct Entry { const char* key; std::string val; bool written=false; };
+    Entry entries[]={
+        {"height",HeightText(timeline.height)},
+        {"side",SideText(timeline.side)},
+        {"playhead",PlayheadText(timeline.playhead)},
+        {"zoom",std::to_string(timeline.zoom)},
+        {"gameplay_lane",timeline.showGameplay?"1":"0"},
+    };
+
+    std::vector<std::string> lines;
+    std::vector<std::string> endings;
+    {
+        size_t pos=0;
+        while(pos<body.size()) {
+            const size_t lf=body.find('\n',pos);
+            if(lf==std::string::npos) {
+                lines.push_back(body.substr(pos));
+                endings.push_back("");
+                break;
+            }
+            if(lf>pos && body[lf-1]=='\r') {
+                lines.push_back(body.substr(pos,lf-1-pos));
+                endings.push_back("\r\n");
+            } else {
+                lines.push_back(body.substr(pos,lf-pos));
+                endings.push_back("\n");
+            }
+            pos=lf+1;
+        }
+    }
+
+    bool sawGeneral=false;
+    size_t generalInsertIdx=lines.size();
+    std::string section;
+    for(size_t i=0;i<lines.size();++i) {
+        const std::string t=Trim(lines[i]);
+        if(t.empty() || t[0]==';' || t[0]=='#') continue;
+        if(t.front()=='[' && t.back()==']') {
+            section=Lower(Trim(t.substr(1,t.size()-2)));
+            if(section=="general") {sawGeneral=true;generalInsertIdx=i+1;}
+            continue;
+        }
+        if(section=="general") generalInsertIdx=i+1;
+        const size_t eq=lines[i].find('=');
+        if(eq==std::string::npos || section!="general") continue;
+        const std::string key=Lower(Trim(lines[i].substr(0,eq)));
+        for(auto& e:entries) {
+            if(key!=e.key) continue;
+            // 保留 '=' 后的前导空白与行尾注释（';' 或 '#'）。
+            size_t valStart=eq+1;
+            while(valStart<lines[i].size() && (lines[i][valStart]==' ' || lines[i][valStart]=='\t')) ++valStart;
+            const size_t commentPos=lines[i].find_first_of(";#",valStart);
+            std::string suffix;
+            if(commentPos!=std::string::npos) {
+                size_t ws=commentPos;
+                while(ws>valStart && (lines[i][ws-1]==' ' || lines[i][ws-1]=='\t')) --ws;
+                suffix=lines[i].substr(ws);
+            }
+            lines[i]=lines[i].substr(0,valStart)+e.val+suffix;
+            e.written=true;
+            break;
+        }
+    }
+
+    std::vector<std::string> missing;
+    for(const auto& e:entries) if(!e.written) missing.push_back(std::string(e.key)+" = "+e.val);
+    if(!missing.empty()) {
+        if(!sawGeneral) {
+            if(!lines.empty() && endings.back().empty()) endings.back()=nl;
+            lines.push_back("[general]");
+            endings.push_back(nl);
+            generalInsertIdx=lines.size();
+        } else if(generalInsertIdx>0 && endings[generalInsertIdx-1].empty()) {
+            endings[generalInsertIdx-1]=nl;
+        }
+        for(size_t k=0;k<missing.size();++k) {
+            lines.insert(lines.begin()+static_cast<std::ptrdiff_t>(generalInsertIdx+k),missing[k]);
+            endings.insert(endings.begin()+static_cast<std::ptrdiff_t>(generalInsertIdx+k),nl);
+        }
+    }
+
+    std::string out=hasBom?std::string("\xEF\xBB\xBF"):"";
+    for(size_t i=0;i<lines.size();++i) out+=lines[i]+endings[i];
+    return out;
+}
+
 }
