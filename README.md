@@ -2,6 +2,8 @@
 
 《初音未来 Project DIVA Mega Mix+》（PC 1.03）DivaModLoader 插件：在 PV 播放时于画面上方或底部实时显示多轨 DSC 时间轴（场景、镜头、角色动作、表情、特效等）。
 
+![DivaDSCTimeline 实时多轨时间轴与指令详情实机截图](docs/images/timeline-preview.jpg)
+
 ## 安装方法
 
 1. 在 [Releases](https://github.com/HYDlink/DivaDSCTimeline/releases) 下载最新 `DivaDSCTimeline-v*.zip`。
