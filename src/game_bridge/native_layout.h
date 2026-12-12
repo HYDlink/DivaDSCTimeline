@@ -37,6 +37,11 @@ inline constexpr size_t kPvDataDscCapacity=45000;
 inline constexpr size_t kPvDataCurrTime=0x2BF40;        // int64 纳秒
 inline constexpr size_t kPvDataFormatFlag=0x2C4E1;      // uint8：0 旧格式 / 1 FT
 
+// [自拟，DivaInGameSearch/DivaPVSeek 已核对] const char*()，返回形如 "lang2/cn" 的游戏语言目录；调用前核对 0x239835 处的 call。
+inline constexpr uintptr_t kGetLanguageDirectory=0x2C8D30;
+inline constexpr uintptr_t kGetLanguageDirectoryCall=0x239835;
+inline constexpr uint8_t kGetLanguageDirectoryCallBytes[]={0xE8,0xF6,0xF4,0x08,0x00};
+
 // MODE_SELECT 在 FT 格式且游戏类型 >= 5 时少消费一个参数（0x24DC60）。
 inline constexpr int kModeSelectShortTypeMin=5;
 

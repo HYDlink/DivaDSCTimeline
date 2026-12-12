@@ -46,9 +46,17 @@ std::set<std::string> Placeholders(std::string_view text) {
 std::string ReadLanguageSetting(const fs::path& home) {
     std::ifstream in(home/"settings.ini");std::string line;
     while(std::getline(in,line)) {
-        if(!line.starts_with("language=")) continue;
-        auto value=line.substr(9);
-        while(!value.empty() && (value.back()=='\r' || value.back()==' ')) value.pop_back();
+        // 允许 "language = auto" 这类带空格写法和行尾注释。
+        const auto eq=line.find('=');
+        if(eq==std::string::npos) continue;
+        auto key=line.substr(0,eq);
+        while(!key.empty() && (key.back()==' ' || key.back()=='\t')) key.pop_back();
+        while(!key.empty() && (key.front()==' ' || key.front()=='\t' || static_cast<unsigned char>(key.front())>=0x80)) key.erase(key.begin());
+        if(key!="language") continue;
+        auto value=line.substr(eq+1);
+        if(const auto comment=value.find_first_of(";#");comment!=std::string::npos) value.erase(comment);
+        while(!value.empty() && (value.back()=='\r' || value.back()==' ' || value.back()=='\t')) value.pop_back();
+        while(!value.empty() && (value.front()==' ' || value.front()=='\t')) value.erase(value.begin());
         return value;
     }
     return {};

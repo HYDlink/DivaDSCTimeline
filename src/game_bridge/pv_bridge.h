@@ -28,6 +28,8 @@ public:
     bool SnapshotDsc(std::vector<int32_t>& out) const;
     // 读取当前已加载 PV 的内存歌词表（lyric_index -> UTF-8 文本）；仅换曲时调用一次，全程 SEH 保护。
     bool ReadLyrics(std::unordered_map<int,std::string>& out) const;
+    // 读取游戏当前界面语言代码（cn/tw/jp/en 等，先核对调用点字节并经 SEH 保护）；失败返回空。
+    std::string ReadGameLanguage() const;
     // 将原生 DSC 定义表与 ReDIVA 生成的 ft_opcodes.inc 逐项对照；返回不一致条目的中文描述（空表示一致）。
     std::vector<std::string> CompareOpcodeTable() const;
 

@@ -1,5 +1,7 @@
 // 插件设置解析验收：默认值、发行版 settings.ini 全部合法、非法值保留默认并告警。
 #include "mod/settings.h"
+#include "i18n.h"
+#include <filesystem>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -58,6 +60,21 @@ int main(int argc,char** argv) {
         Check(w.empty() && p.timeline.height==HeightMode::Hidden && p.timeline.side==DockSide::Top
             && p.timeline.playhead==PlayheadMode::Scroll && p.timeline.zoom==1 && p.timeline.showGameplay
             && p.theme=="classic" && HotkeyText(p.cycleHeight)=="F8","missing keys inserted and round-tripped");
+    }
+    {
+        namespace fs=std::filesystem;
+        const fs::path tmpDir=fs::temp_directory_path()/"diva_dsct_i18n_test";
+        std::error_code ec;fs::remove_all(tmpDir,ec);fs::create_directories(tmpDir,ec);
+        {std::ofstream out(tmpDir/"settings.ini",std::ios::binary);out<<"[general]\nlanguage = auto ; follow game\n";}
+        diva::InitLocale(tmpDir,"zh-CN");
+        Check(diva::CurrentLocale()=="zh-CN" && std::string(diva::Tr(diva::Tx::app_title))=="DSC 时间轴","i18n init zh-CN");
+        Check(diva::ApplyGameLanguage(tmpDir,"en") && diva::CurrentLocale()=="en" && std::string(diva::Tr(diva::Tx::app_title))=="DSC Timeline","i18n game en");
+        Check(diva::ApplyGameLanguage(tmpDir,"jp") && diva::CurrentLocale()=="ja" && std::string(diva::Tr(diva::Tx::app_title))=="DSC タイムライン","i18n game jp->ja");
+        Check(diva::ApplyGameLanguage(tmpDir,"tw") && diva::CurrentLocale()=="zh-CN","i18n game tw->zh-CN");
+        {std::ofstream out(tmpDir/"settings.ini",std::ios::binary);out<<"[general]\nlanguage = en ; explicit\n";}
+        diva::InitLocale(tmpDir);
+        Check(diva::CurrentLocale()=="en" && !diva::ApplyGameLanguage(tmpDir,"jp") && diva::CurrentLocale()=="en","i18n explicit language with spaces respected");
+        fs::remove_all(tmpDir,ec);
     }
     std::printf("%s (%d failures)\n",failures?"FAILED":"OK",failures);
     return failures?1:0;

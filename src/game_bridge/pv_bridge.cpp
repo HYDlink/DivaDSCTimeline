@@ -111,6 +111,35 @@ bool PvBridge::ReadLyrics(std::unordered_map<int,std::string>& out) const {
     return true;
 }
 
+namespace {
+bool ReadLanguageDirectoryRaw(uintptr_t base,char* out,size_t cap) {
+    __try {
+        if(std::memcmp(reinterpret_cast<const void*>(base+nl::kGetLanguageDirectoryCall),nl::kGetLanguageDirectoryCallBytes,
+            sizeof(nl::kGetLanguageDirectoryCallBytes))!=0) return false;
+        const char* dir=reinterpret_cast<const char*(__fastcall*)()>(base+nl::kGetLanguageDirectory)();
+        if(!dir) return false;
+        for(size_t i=0;i+1<cap;++i) {
+            out[i]=dir[i];
+            if(!dir[i]) return true;
+        }
+        return false;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+}
+
+std::string PvBridge::ReadGameLanguage() const {
+    if(!ready) return {};
+    char out[32]{};
+    if(!ReadLanguageDirectoryRaw(base,out,sizeof(out))) return {};
+    const std::string path(out);
+    const size_t slash=path.find_last_of('/');
+    const std::string code=slash==std::string::npos?path:path.substr(slash+1);
+    for(const char* valid:{"jp","en","cn","tw","kr","fr","ge","it","sp"}) if(code==valid) return code;
+    return {};
+}
+
 std::vector<std::string> PvBridge::CompareOpcodeTable() const {
     std::vector<std::string> diffs;
     if(!ready) {diffs.push_back("宿主未就绪，未核对");return diffs;}

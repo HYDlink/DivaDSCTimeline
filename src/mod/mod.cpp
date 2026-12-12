@@ -160,6 +160,8 @@ struct Overlay {
     diva::UiColorProfile profile;
     uint64_t nextProfileRead=0;
     float appliedScale=0;
+    bool languageSynced=false;
+    bool needFontRebuild=false;
     TimelineFonts fonts;
     TimelineView view;
     TimelineSettings savedTimeline;
@@ -304,6 +306,17 @@ diva::UiWhiteDecision SyncUiWhite(Overlay& o,bool knownLuma) {
     return diva::ResolveUiWhite(0,o.profile);
 }
 
+// 游戏语言可读后让 language=auto 的界面跟随游戏语言（只做一次）。
+void SyncGameLanguageOnce(Overlay& o) {
+    if(o.languageSynced || !o.bridge.Ready()) return;
+    const auto lang=o.bridge.ReadGameLanguage();
+    if(lang.empty()) return;
+    o.languageSynced=true;
+    const bool changed=diva::ApplyGameLanguage(o.home,lang);
+    o.log.Write("游戏语言目录："+lang+"；界面语言："+diva::CurrentLocale()+(changed?"（已切换）":"（保持不变）"));
+    if(changed) o.needFontRebuild=true;
+}
+
 // 参数 scale 为界面倍率；重建字体图集与样式。
 void RebuildFonts(Overlay& o,float scale) {
     ImGui_ImplDX11_InvalidateDeviceObjects();
@@ -313,10 +326,12 @@ void RebuildFonts(Overlay& o,float scale) {
     diva::ApplyUiTheme(ImGui::GetStyle());
     o.fonts=SetupTimelineFonts(scale);
     o.appliedScale=scale;
+    o.needFontRebuild=false;
 }
 
 void Frame(Overlay& o,IDXGISwapChain* chain) {
     ++o.frame;
+    SyncGameLanguageOnce(o);
     const PvState s=o.bridge.Read();
     LogState(o,s);
     TrackDsc(o,s);
@@ -376,7 +391,7 @@ void Frame(Overlay& o,IDXGISwapChain* chain) {
     if(!GetClientRect(o.window,&rc) || rc.right<=rc.left || rc.bottom<=rc.top || !desc.Width || !desc.Height) {buffer->Release();return;}
     const float cw=static_cast<float>(rc.right-rc.left),chh=static_cast<float>(rc.bottom-rc.top);
     const float scale=ResolveTimelineUiScale(o.settings.uiScale,cw,chh);
-    if(std::abs(scale-o.appliedScale)>=0.005f) RebuildFonts(o,scale);
+    if(o.needFontRebuild || std::abs(scale-o.appliedScale)>=0.005f) RebuildFonts(o,scale);
     if(static_cast<int>(desc.Width)!=o.lastBufferWidth || static_cast<int>(desc.Height)!=o.lastBufferHeight) {
         o.lastBufferWidth=desc.Width;o.lastBufferHeight=desc.Height;
         o.log.Write("界面分辨率：客户区 "+std::to_string(static_cast<int>(cw))+"x"+std::to_string(static_cast<int>(chh))+"，后缓冲 "

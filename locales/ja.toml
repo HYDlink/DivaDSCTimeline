@@ -44,7 +44,7 @@ hotkey_side = "{key}  下部／上部ドックを切替"
 hotkey_playhead = "{key}  ページ／スクロールを切替"
 hotkey_zoom = "{in} / {out}  タイムラインを拡大縮小"
 hotkey_gameplay = "{key}  ゲームプレイトラックを表示／非表示"
-hotkey_mouse = "キャラクター欄クリックで分軌 · 左側または Shift+ホイールで上下スクロール"
+hotkey_mouse = "キャラクター欄クリックでサブトラック展開 · 左側または Shift+ホイールで上下スクロール"
 
 [action]
 hide = "隠す"

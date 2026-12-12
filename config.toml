@@ -1,5 +1,6 @@
 enabled = true
 name = "DIVA DSC Timeline"
 description = "In-game DSC multi-track timeline synced to the PV playhead. Ctrl+T height, Ctrl+PageUp/PageDown zoom, Ctrl+Shift+T top/bottom, Ctrl+Shift+P page/scroll, Ctrl+Shift+G gameplay lane. Mouse inspection while paused."
+version = "0.1.2"
 author = "DivaDSCTimeline contributors"
 dll = ["DivaDSCTimeline.dll"]
